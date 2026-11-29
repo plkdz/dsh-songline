@@ -223,8 +223,12 @@ node tests/hanoi.mjs 6   # 单独跑某一档
 <dataDir>/
 ├── registers/<YYYY-MM>/<时间戳>-<槽名>-<nonce>.json   # 一写一文件，只新建不就地改
 ├── queue/{pending,taken,done,stale,bad,archive}/<id>.json
-└── stack/small/<会话ID>/<帧>.json                      # 小栈按会话隔离
+└── stack/small/<会话ID>/                               # 小栈按会话隔离
+    ├── <帧>.json                                      # 还没弹的帧
+    └── popped/<帧>.json                               # 弹出来的帧，留档不删
 ```
+
+帧文件名里是**压入**时刻，帧里的 `poppedAt` 才是弹出时刻；同一毫秒压进去的几帧后缀随机，按文件名排出来不是执行顺序，要重放就照 `poppedAt` 排。
 
 写入是「先写 `.tmp` 再 rename」，中途被杀不会留下半截 JSON。
 
