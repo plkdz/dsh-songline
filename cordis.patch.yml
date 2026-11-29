@@ -1,0 +1,14 @@
+# 这一层在 profile 把 dsh-songline 列为组合包之后生效（dsh plugin add 会追加）。
+#
+# 插件行按包名引用，Node 的模块解析才能找到已安装的代码 —— 不要换成源码路径。
+- insert:
+    - id: songline
+      name: dsh-songline
+      # 部署值写在配置里，不写死在代码里。下面是最常见的两项，按需打开：
+      #
+      # config:
+      #   # 只在这些工作区里注入简报；留空 = 每个会话都注入。
+      #   workspaces:
+      #     - 'D:\work\my-workspace'
+      #   # 寄存器/队列/小栈的数据根；留空 = <DSH_HOME>/state/registers。
+      #   dataDir: ''

@@ -1,0 +1,6 @@
+# 源码统一 LF：Windows 上 checkout 成 CRLF 会让跨平台 diff 全是假差异。
+* text=auto eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
