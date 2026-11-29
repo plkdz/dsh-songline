@@ -83,6 +83,10 @@ const checkTool = tool('reg_check')
 
 const badWrite = await set.execute({ slot: '坑', value: { 小栈展开: 'x' } }, exec)
 check('写入形状错的坑时，要给出提示', typeof badWrite.note === 'string' && badWrite.note.includes('认不出'))
+// note 曾自带一个「。」前缀，和句尾那个拼成「过期。。简报认不出」——
+// 只在 note 非空时出现，所以形状提示上线之后才露出来。
+check('写入提示不该拼出连续两个句号',
+  !set.output.render({ slot: '坑' }, badWrite)[0].text.includes('。。'))
 
 // 写入之后、改对之前，最新一条就是坏的 —— 这时候 reg_check 必须看得见它。
 // （顺序很重要：先写成好的再查，就等于自己把证据擦掉了。）

@@ -582,7 +582,9 @@ function describeSet(args, value) {
   const parts = [head]
   if (expiry !== '') parts.push(`${expiry} 过期`)
   if (value.namedCount !== undefined) parts.push(`命名槽活跃 ${value.namedCount}/${NAMED_CAP}`)
-  const note = typeof value.note === 'string' ? `。${value.note}` : ''
+  // 句号已经在下一条模板串里了，note 不能再自带一个 —— 否则拼出「过期。。简报认不出」。
+  // 这个 bug 只在 note 非空时出现，所以形状提示上线之后才露出来。
+  const note = typeof value.note === 'string' ? value.note : ''
   return `${parts.join('，')}。${note}`
 }
 
