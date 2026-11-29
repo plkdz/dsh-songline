@@ -41,7 +41,7 @@ import {
   writeRegister,
 } from './store.mjs'
 
-import { estimateRows, getWorkspaceRoot, renderBrief } from './brief.mjs'
+import { SLOT_SHAPES, estimateRows, getWorkspaceRoot, renderBrief, shapeHint } from './brief.mjs'
 
 /** Cordis 插件名，loader 诊断里用。 */
 export const name = 'songline-tools'
@@ -763,6 +763,31 @@ function expiryFromRule(value, exp) {
   return { exp: localIso(new Date(at)), note: undefined }
 }
 
+/**
+ * 语义槽的值形状和渲染契约对不上时，返回一句提醒。
+ *
+ * **不拒绝写入**：槽的值本来就允许随手写成字符串或者别的形状，拒了会把宽松用法一起堵死。
+ * 但必须当场说一句 —— 否则格式错的槽会在简报里显示成「未记」或「空的」，
+ * 写入方以为成功了，读到的人以为当时没写，两头都不知道出了问题。
+ *
+ * @param slot - 槽名。
+ * @param value - 要写的值。
+ * @returns 提醒短语，或 undefined（形状没问题、或者压根不是语义槽）。
+ */
+function shapeNoteFor(slot, value) {
+  const keys = SLOT_SHAPES[slot]
+  if (keys === undefined || value === null || value === undefined) return undefined
+  if (Array.isArray(value)) {
+    // `坑` 的正常形状就是数组：只有「数组里装着对象、却都不是 {what, fix}」才算错。
+    const sample = value.find(entry => entry !== null && typeof entry === 'object')
+    if (sample === undefined) return undefined
+    const hint = shapeHint(sample, keys)
+    return hint === undefined ? undefined : `简报认不出这个形状：${hint}`
+  }
+  const hint = shapeHint(value, keys)
+  return hint === undefined ? undefined : `简报认不出这个形状：${hint}`
+}
+
 /** 写一个槽；`value` 为 null 就是清。 */
 const TOOL_REG_SET = tool({
   name: 'reg_set',
@@ -810,6 +835,9 @@ const TOOL_REG_SET = tool({
     }
     const rule = args.slot === '规矩' ? expiryFromRule(args.value, exp) : { exp, note: undefined }
     exp = rule.exp
+    // 形状和渲染契约对不上时当场说一句 —— 不拦，但别让人以为写成功了。
+    const shapeNote = shapeNoteFor(args.slot, clearing ? null : args.value)
+    const notes = [rule.note, shapeNote].filter(n => typeof n === 'string')
 
     const path = writeRegister({ slot: args.slot, value: clearing ? null : args.value, by, exp })
     const written = readRecord(path)
@@ -822,7 +850,7 @@ const TOOL_REG_SET = tool({
       path,
       ...(expOut === undefined ? {} : { exp: expOut }),
       ...(namedCount === undefined ? {} : { namedCount }),
-      ...(rule.note === undefined ? {} : { note: rule.note }),
+      ...(notes.length === 0 ? {} : { note: notes.join('；') }),
     })
   },
 })
@@ -1241,6 +1269,25 @@ function checkSceneTodo(problems, registers) {
 }
 
 /**
+ * 语义槽值的形状检查：写了值、但简报渲染认不出字段的，列出来。
+ *
+ * 和 `checkRegisters` 管的是两件事：那个查「文件本身合不合法」，
+ * 这个查「值确实写进去了、读出来却等于没写」。
+ *
+ * @param problems - 问题清单，往里 push。
+ * @param registers - `readRegisters()` 的结果。
+ */
+function checkSlotShapes(problems, registers) {
+  for (const slot of SLOTS) {
+    const record = registers.slots?.[slot]
+    if (record === undefined) continue
+    const note = shapeNoteFor(slot, record.value)
+    if (note === undefined) continue
+    problems.push(`槽 ${slot}：${note}（reg_get ${slot} 看原文）`)
+  }
+}
+
+/**
  * 检查小栈的目录形状。
  *
  * 每个会话独占一个子目录、帧只能待在自己那个里。要是有 `.json` 直接躺在
@@ -1320,6 +1367,7 @@ const TOOL_REG_CHECK = tool({
     const registers = readRegisters()
     checkRules(problems, registers)
     checkSceneTodo(problems, registers)
+    checkSlotShapes(problems, registers)
     checkStackLayout(problems)
     checkBriefRows(problems, stats)
     return Promise.resolve({

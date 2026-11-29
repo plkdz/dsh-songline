@@ -176,7 +176,7 @@ export function attach(ctx, config = {}) {
     } catch (error) {
       // 简报是附带信息，出什么事都不能挡住这一轮。
       const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-      ctx.logger.warn(`registers: 渲染失败，这一轮不注入：${detail}`)
+      ctx.logger.warn(`songline: 渲染失败，这一轮不注入：${detail}`)
       return decision
     }
 

@@ -577,14 +577,20 @@ export function pushStack(sessionId, frames) {
 /**
  * 读某个会话的小栈，按深度降序（顶帧在前）。
  * @param sessionId - 会话 id。
- * @returns `{ frames, duplicated }`。
+ * @returns `{ frames, duplicated, broken }`；`broken` 是读不出来、被跳过的帧数。
  */
 export function readStack(sessionId) {
   const dir = stackDir(sessionId)
   const frames = []
+  let broken = 0
   for (const name of listFiles(dir)) {
     const frame = readJson(join(dir, name))
-    if (frame === undefined || typeof frame.what !== 'string') continue
+    if (frame === undefined || typeof frame.what !== 'string') {
+      // 直接 continue 的话，坏帧就无声无息地消失了：层数变小，简报照常报「2 层」。
+      // 这里数一笔，让上层至少能说一句「另有 n 帧读不出来」。
+      broken += 1
+      continue
+    }
     frames.push(frame)
   }
   frames.sort((a, b) => (b.depth ?? 0) - (a.depth ?? 0))

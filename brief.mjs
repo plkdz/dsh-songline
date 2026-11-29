@@ -414,8 +414,44 @@ function field(value, key, fallback = '未记') {
   if (value === null || typeof value !== 'object') return fallback
   const v = value[key]
   if (v === undefined || v === null || v === '') return fallback
-  if (Array.isArray(v)) return v.map(item => String(item)).join('、')
+  // 空数组 join 出来是空串，会绕过上面那行兜底、在句子中间留个洞。
+  if (Array.isArray(v)) return v.length > 0 ? v.map(item => String(item)).join('、') : fallback
   return String(v)
+}
+
+/**
+ * 五个语义槽认的字段名。
+ *
+ * **这张表只写一处**：渲染兜底（本文件）、写入提示（`tools.mjs`）和自检（`reg_check`）
+ * 都从这里取。各写一套的话，迟早出现「写的时候认这个、读的时候认那个」，
+ * 而那种错会安静地躺到下一次有人翻简报才发现。
+ */
+export const SLOT_SHAPES = {
+  焦点: ['task', 'todo', 'next'],
+  现场: ['task', 'stop', 'resume'],
+  规矩: ['rule'],
+  卡住: ['why', 'since'],
+  坑: ['what', 'fix'],
+}
+
+/**
+ * 值是个非空对象、但约好的字段一个都没命中时，说清「认不出什么、实际有哪些键」。
+ *
+ * 返回 `undefined` 表示没有可抱怨的：要么不是对象，要么命中了至少一个字段。
+ * 为什么要它：槽里有值、却渲染成「未记」或「空的」，比报错还坏 ——
+ * 报错至少有人去看，而「未记」会被当成「当时没写」。
+ *
+ * @param value - 槽的值。
+ * @param keys - 这个槽认的字段名。
+ * @returns 一句提示，或 undefined。
+ */
+export function shapeHint(value, keys) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  if (keys.some(key => value[key] !== undefined)) return undefined
+  const actual = Object.keys(value)
+  if (actual.length === 0) return undefined
+  const shown = actual.slice(0, 4).join('/')
+  return `形状认不出（认 ${keys.join('/')}，实际键：${shown}${actual.length > 4 ? '…' : ''}）`
 }
 
 /** 「记忆」段。 */
@@ -504,11 +540,15 @@ function todosLine(todos, mode) {
 /** 「小栈」段。 */
 function stackLine(stack, mode) {
   const frames = Array.isArray(stack?.frames) ? stack.frames : []
-  if (frames.length === 0) return '小栈：0 层'
-  if (mode >= 1) return `小栈：${frames.length} 层`
+  // 读不出来的帧不能悄悄消失：层数会变小，而「少了一层」比「多一行提示」难发现。
+  const broken = Number.isInteger(stack?.broken) && stack.broken > 0
+    ? `（另有 ${stack.broken} 帧读不出来）`
+    : ''
+  if (frames.length === 0) return `小栈：0 层${broken}`
+  if (mode >= 1) return `小栈：${frames.length} 层${broken}`
   const top = frames[0]
   const what = typeof top?.what === 'string' ? top.what : '没写内容'
-  return `小栈：${frames.length} 层（顶帧：${clip(what, 60)}）`
+  return `小栈：${frames.length} 层（顶帧：${clip(what, 60)}）${broken}`
 }
 
 /** 「焦点」段：不可压的那几段之一，压缩模式下一个字不动。 */
@@ -562,10 +602,16 @@ function renderFocusCore(value) {
   if (value === null || typeof value !== 'object') return String(value ?? '（焦点是空的）')
 
   const bits = []
-  if (value.task !== undefined) bits.push(String(value.task))
-  if (value.todo !== undefined) bits.push(`对应 ${String(value.todo)}`)
-  if (value.next !== undefined) bits.push(`下一步「${String(value.next)}」`)
-  return bits.length > 0 ? bits.join(' · ') : '（焦点是空的）'
+  // 空串跟「没写」是一回事 —— `field()` 里就是按这个口径定的，这里不能另立标准，
+  // 否则 `{task: ''}` 会渲染成「焦点：（刚刚）」，冒号后面直接接时间。
+  const task = field(value, 'task', '')
+  const todo = field(value, 'todo', '')
+  const next = field(value, 'next', '')
+  if (task !== '') bits.push(task)
+  if (todo !== '') bits.push(`对应 ${todo}`)
+  if (next !== '') bits.push(`下一步「${next}」`)
+  if (bits.length > 0) return bits.join(' · ')
+  return shapeHint(value, SLOT_SHAPES.焦点) ?? '（焦点是空的）'
 }
 
 /** 「现场」段。 */
@@ -582,7 +628,11 @@ function sceneLine(registers, now) {
   const stale = isExpired(record, now)
     ? `（已过期，${agoText(record.ts, now) ?? '时间不明'}）`
     : ''
-  return `现场：${field(value, 'task')} · 停因 ${field(value, 'stop')} · 恢复 ${field(value, 'resume')}${stale}`
+  // 三段全落空时要说清是「认不出」还是「真没写」—— 这一段的全部意义就是让下一个会话
+  // 判断要不要接手，写「未记」等于告诉它「没有断点」。
+  const hint = shapeHint(value, SLOT_SHAPES.现场)
+  const core = `现场：${field(value, 'task')} · 停因 ${field(value, 'stop')} · 恢复 ${field(value, 'resume')}`
+  return `${core}${hint === undefined ? '' : `（${hint}）`}${stale}`
 }
 
 /** 「规矩」段。 */
@@ -591,14 +641,17 @@ function ruleLine(registers, now) {
   if (record === undefined) return '规矩：无（这一轮没立临时规矩）'
   const value = slotValue(record)
   const rule = typeof value === 'string' ? value : field(value, 'rule')
-  if (isExpired(record, now)) return `规矩：${rule}（已失效）`
+  const hint = typeof value === 'string' ? undefined : shapeHint(value, SLOT_SHAPES.规矩)
+  // 「未记（无期限）」是最糟的组合：内容没了，还顺带宣称一条永久生效的空规矩。
+  const shown = hint === undefined ? rule : `${rule}（${hint}）`
+  if (isExpired(record, now)) return `规矩：${shown}（已失效）`
   // **只认 `exp`，不看 `value.until`** —— `until` 是给人看的语义（可能是「本轮结束」
   // 这种解析不了的字面量），`exp` 才是读侧统一的过期判据。
   // 先认 until 的话，字面量会解析成 undefined，明明写了 24 小时却显示「无期限」。
   const ahead = aheadText(record.exp, now)
   return ahead === undefined
-    ? `规矩：${rule}（无期限）`
-    : `规矩：${rule}（${ahead}失效）`
+    ? `规矩：${shown}（无期限）`
+    : `规矩：${shown}（${ahead}失效）`
 }
 
 /** 「卡住」段。 */
@@ -613,7 +666,9 @@ function stuckLine(registers, now) {
   // 解析不了就退回记录时间 —— 有个大致时点，比不写强。
   const since = agoText(value.since, now) ?? agoText(record.ts, now)
   const tail = since === undefined ? '' : `（等 ${since}起）`
-  return `卡住：${field(value, 'why')}${tail}`
+  // 时间轴能兜底、内容兜不了 —— 只剩「未记」时，读的人会以为「有件事卡着但没写清」。
+  const hint = shapeHint(value, SLOT_SHAPES.卡住)
+  return `卡住：${field(value, 'why')}${hint === undefined ? '' : `（${hint}）`}${tail}`
 }
 
 /** 「队列」段。条数不可压，只有极度过长时才折叠明细。 */
@@ -670,7 +725,17 @@ function warnLine(registers, mode) {
     if (rendered.length >= WARN_LIMIT) break
   }
 
-  if (rendered.length === 0) return '警示：无（坑是空的）'
+  if (rendered.length === 0) {
+    // 有值却一条都渲染不出来：说成「没有坑」就是骗人 —— 踩过的坑会静默失效，
+    // 重犯的成本全算在使用它的人头上。
+    const shape = Array.isArray(value) ? value : value === null ? [] : [value]
+    if (shape.length > 0) {
+      const sample = shape.find(entry => entry !== null && typeof entry === 'object')
+      const hint = sample === undefined ? undefined : shapeHint(sample, SLOT_SHAPES.坑)
+      return `警示：${shape.length} 条（${hint ?? '形状认不出'}，reg_get 坑 看原文）`
+    }
+    return '警示：无（坑是空的）'
+  }
   // 折叠时报 entries.length 而不是 rendered.length：循环有上限，数数得数原件。
   if (limit === 0) return `警示：${entries.length} 条（已折叠，明细调 reg_get 看）`
   return `警示：${rendered.slice(0, limit).join('；')}`
