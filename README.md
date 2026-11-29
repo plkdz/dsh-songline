@@ -85,7 +85,7 @@ allowBuilds:
 | --- | --- |
 | `reg_get` | 读五个语义槽 / 命名槽 / 队列摘要；`detail: true` 展开长文 |
 | `reg_set` | 写一个槽；`value: null` = 清除（追加一条 `del` 记录，不删文件） |
-| `reg_check` | 查一遍自洽性：格式、id 冲突、`规矩.until` 可解析、`现场` 引用的快照在不在、小栈目录形状、简报行数有没有失控 |
+| `reg_check` | 查一遍自洽性：文件格式、**槽值形状能不能被简报认出来**、id 冲突、`规矩.until` 可解析、`现场` 引用的快照在不在、小栈目录形状、简报行数有没有失控 |
 | `stack_push` / `stack_pop` / `stack_peek` | 小栈：压帧、弹顶帧（进 `popped/` 留档）、看全部未弹的帧 |
 | `queue_add` / `queue_take` / `queue_done` | 队列：投一条、认领（挪进 `taken/` 并记认领时刻）、完成（挪进 `done/` 带一句说明） |
 
