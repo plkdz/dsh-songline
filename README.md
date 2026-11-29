@@ -21,11 +21,11 @@
 
 ```sh
 # 从 GitHub（纯 JS，仓库里没有构建步骤，装完就是可运行源码）
-dsh plugin --profile web add github:plkdz/dsh-songline
-
-# 或者从本地 checkout
-dsh plugin --profile web add ./dsh-songline
+# 建议锁到某个提交：后续 push 改不了你实际在跑的东西
+dsh plugin --profile web add 'github:plkdz/dsh-songline#<完整 SHA>'
 ```
+
+**装成包，别用绝对路径挂。** 区别不只在「规范」：挂本地路径或 `link:` 的插件**解析不到 `@deepseek-ai/*`** —— 裸名是从 profile 目录向上找安装后备的，挂到工作区就从工作区向上找，够不到。哪天插件想 import DSH 的包，这两种挂法都得返工。装成包没这个问题。
 
 先别启动，只验组装：
 
@@ -34,6 +34,28 @@ dsh --profile web --dump-config | grep -n 'dsh-songline'
 ```
 
 看到一层 `# == dsh-songline` 就对了。然后重启这个 profile 的应用（Web 端就是关掉再重新启动 `dsh`），新开会话才生效。
+
+### 改了代码怎么生效
+
+装的是**包**，不是你正在改的那份工作副本。所以本地改完要走完整条：
+
+```sh
+git -C <你的 clone> push
+dsh plugin --profile web add 'github:plkdz/dsh-songline#<新提交的 SHA>'
+# 然后重启
+```
+
+**光重启不够** —— 重启只是重新加载已经装着的那份，而那份还是旧代码。
+
+一个例外：`index.mjs` 那层用带时间戳的动态 `import()` 绕开了 ESM 缓存，改它可能碰一下 profile patch 就生效；但 `store.mjs` / `brief.mjs` / `tools.mjs` 之间是静态 `import`，改它们非得重装 + 重启不可。
+
+### 从本地 checkout 装（不推荐长期用）
+
+```sh
+dsh plugin --profile web add ./dsh-songline
+```
+
+能用，但上面那条「解析不到 `@deepseek-ai/*`」的限制一样在。适合只想快速看一眼的人。
 
 pnpm ≥10 对 git 依赖默认拒绝执行 `prepare` 脚本；本仓库没有 `prepare`，正常不会要授权。真被要求了就按 pnpm 打印的包键写进 profile 的 `pnpm-workspace.yaml`：
 
