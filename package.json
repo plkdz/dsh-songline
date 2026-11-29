@@ -1,6 +1,6 @@
 {
   "name": "dsh-songline",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness plugin: a cross-session songline — brief every session with what the last one left behind (focus, scene, queue, small stack) and give the model nine tools to write it back.",

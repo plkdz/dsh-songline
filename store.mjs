@@ -656,6 +656,9 @@ export function fingerprint({ registers, queue, stack, memory, todos }) {
     .map(entry => `${entry.id}@${entry.takenAt ?? ''}@${(entry.ageMs ?? 0) > takenStaleMs() ? '!' : ''}`)
     .join(',')
   const stackPart = stack.frames.map(frame => frame.id).join(',')
+  // 坏记录的数量也要进指纹：它一变，简报该多（或少）一句「另有 n 条读不出来」，
+  // 而 frames、slots 一个都没动的时候，上面那几部分全是原样 —— 不带上就永远刷不出来。
+  const brokenPart = `${registers.broken ?? 0}/${stack.broken ?? 0}`
   return [
     `s:${slotPart}`,
     `n:${namedPart}`,
@@ -663,6 +666,7 @@ export function fingerprint({ registers, queue, stack, memory, todos }) {
     `p:${pendingPart}`,
     `t:${takenPart}`,
     `k:${stackPart}`,
+    `b:${brokenPart}`,
     `m:${memory}`,
     `d:${todos}`,
   ].join('|')

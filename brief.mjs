@@ -544,11 +544,15 @@ function stackLine(stack, mode) {
   const broken = Number.isInteger(stack?.broken) && stack.broken > 0
     ? `（另有 ${stack.broken} 帧读不出来）`
     : ''
-  if (frames.length === 0) return `小栈：0 层${broken}`
-  if (mode >= 1) return `小栈：${frames.length} 层${broken}`
+  // 同名帧是「有人绕过工具层直接写文件」的信号，不提示就永远查不出来。
+  const dupe = Number.isInteger(stack?.duplicated) && stack.duplicated > 0
+    ? `（${stack.duplicated} 帧同名）`
+    : ''
+  if (frames.length === 0) return `小栈：0 层${broken}${dupe}`
+  if (mode >= 1) return `小栈：${frames.length} 层${broken}${dupe}`
   const top = frames[0]
   const what = typeof top?.what === 'string' ? top.what : '没写内容'
-  return `小栈：${frames.length} 层（顶帧：${clip(what, 60)}）${broken}`
+  return `小栈：${frames.length} 层（顶帧：${clip(what, 60)}）${broken}${dupe}`
 }
 
 /** 「焦点」段：不可压的那几段之一，压缩模式下一个字不动。 */
@@ -701,6 +705,16 @@ function queueLine(queue, now, mode) {
 
 /** 「警示」段：坑的内容。 */
 function warnLine(registers, mode) {
+  // 读不出来的寄存器记录不能假装不存在：它们本该是某条坑、某个焦点，
+  // 现在既不在简报里、也不在任何一行提示里 —— 那才是最难发现的那种漏。
+  const brokenTail = Number.isInteger(registers.broken) && registers.broken > 0
+    ? `；另有 ${registers.broken} 条记录读不出来`
+    : ''
+  return warnBody(registers, mode) + brokenTail
+}
+
+/** `warnLine` 的主体，只管坑本身。 */
+function warnBody(registers, mode) {
   const record = registers.slots?.['坑']
   // 坑 过期由 store 直接过滤掉了，走不到这里；这里是「没有坑」和「坑被清空」两种情况。
   if (record === undefined) return '警示：无（没有记着的坑）'
@@ -795,8 +809,12 @@ function collectNotes(ctx, level) {
   const frames = Array.isArray(stack?.frames) ? stack.frames : []
   // 警示的条数跟 `warnLine` 用同一个口径算 —— 两处各写一套的话，迟早会出现
   // 「提示说压了 6 条、实际显示 4 条」这种自相矛盾。
+  // 跟 `warnLine` 用同一个口径：`null` 和空数组都不算「有坑」，
+  // 否则压缩档位下会出现「警示 1 条折叠」而警示段本身写着「无」这种自相矛盾。
   const warnValue = slotValue(registers.slots?.['坑'])
-  const warnCount = Array.isArray(warnValue) ? warnValue.length : warnValue === undefined ? 0 : 1
+  const warnCount = warnValue === null || warnValue === undefined
+    ? 0
+    : Array.isArray(warnValue) ? warnValue.length : 1
 
   // 第二层是「折叠成指针」，跟第一层的「少显示几条」不是一回事，措辞要分开写，
   // 否则会出现「警示 6→3 条」和「警示：6 条（已折叠）」并存的怪话。
