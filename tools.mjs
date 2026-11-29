@@ -676,10 +676,10 @@ function describeDone(args, value) {
  */
 function describeCheck(args, value) {
   const scope = `查了 ${value.registers} 条寄存器记录、${value.queueEntries} 条队列条目`
-  // 空小栈的分档不是「问题」，单列一句，不塞进 problems。
+  // 小栈的分档不是「问题」，单列一句，不塞进 problems。带未弹帧的也算在里面。
   const stacks = []
-  if (value.markedStacks > 0) stacks.push(`${value.markedStacks} 个空小栈过了标记线（该留意了，${value.stackCandidates.slice(0, 2).join('、')}）`)
-  if (value.expiredStacks > 0) stacks.push(`${value.expiredStacks} 个过了删除线（下次插件加载会自动清）`)
+  if (value.markedStacks > 0) stacks.push(`${value.markedStacks} 个小栈过了标记线（该留意了，${value.stackCandidates.slice(0, 2).join('、')}）`)
+  if (value.expiredStacks > 0) stacks.push(`${value.expiredStacks} 个过了删除线（下次插件加载会自动清，没弹的帧一并没了）`)
   const stackNote = stacks.length > 0 ? `另：${stacks.join('；')}。` : ''
   if (value.ok === true) {
     return `${scope}：全绿（${value.expired} 条过期，属正常，不算问题）。${stackNote}`
@@ -1348,7 +1348,7 @@ function checkBriefRows(problems, stats) {
 }
 
 /**
- * 数一遍空小栈的分档：过标记线的、过删除线的。
+ * 数一遍会话小栈的分档：过标记线的、过删除线的。带未弹帧的照样算进去，只把帧数报出来。
  *
  * **不进 problems**：这两个数是提示，不是错误。过标记线只是「该留意了」，过删除线的
  * 下次插件加载会被自动清掉（判定逻辑在 `store.mjs` 的 `judgeStack`，这里只报数）。
@@ -1362,7 +1362,7 @@ function checkPrunableStacks(problems, stats) {
     stats.markedStacks = scan.marked.length
     stats.expiredStacks = scan.expired.length
     stats.stackCandidates = [...scan.expired, ...scan.marked]
-      .map(item => `${item.sessionId}（最近写入 ${item.lastWrite}）`)
+      .map(item => `${item.sessionId}（最近写入 ${item.lastWrite}${item.frames > 0 ? `，还有 ${item.frames} 帧没弹` : ''}）`)
   } catch {
     // 小栈目录读不出来不该让整个自检失败 —— 那属于「查不了」，不是「有问题」。
     stats.markedStacks = 0
@@ -1381,7 +1381,7 @@ const TOOL_REG_CHECK = tool({
     + 'id/from/kind/title、id 与文件名是否一致、同一个 id 有没有出现在两个状态目录；`规矩` 的 until '
     + '是不是可解析时间或「本轮结束」；`现场` 引用的 todos 快照在不在；小栈目录下有没有帧文件'
     + '直接躺在会话子目录外面；简报真渲染一遍、估算行数有没有超过 40；'
-    + '小栈里有没有超过保留期的空栈（只报个数，本工具不删任何东西）。'
+    + '小栈里有没有超过保留期的（**带未弹帧的也算**，只报个数与帧数，本工具不删任何东西）。'
     + '过期只计数、不算问题（过期是正常状态）。设计里那几条机器查不了的（并发写法、读写对应、注入过滤）不在这儿。',
   parameters: {},
   output: {
@@ -1392,9 +1392,9 @@ const TOOL_REG_CHECK = tool({
       registers: need({ type: 'integer' }, '扫过的寄存器记录数'),
       queueEntries: need({ type: 'integer' }, '扫过的队列条目数'),
       briefRows: opt({ type: 'integer' }, '简报按 80 列折行估算出的行数（超过 40 会记进 problems）'),
-      markedStacks: need({ type: 'integer' }, '过了标记线的空小栈个数（提示，不是问题）'),
-      expiredStacks: need({ type: 'integer' }, '过了删除线的空小栈个数（下次插件加载会被自动清掉）'),
-      stackCandidates: need({ type: 'array', items: { type: 'string' } }, '那些空小栈：会话 id 与最近写入时刻'),
+      markedStacks: need({ type: 'integer' }, '过了标记线的小栈个数（含还有未弹帧的；提示，不是问题）'),
+      expiredStacks: need({ type: 'integer' }, '过了删除线的小栈个数（含还有未弹帧的；下次插件加载会被自动清掉）'),
+      stackCandidates: need({ type: 'array', items: { type: 'string' } }, '那些小栈：会话 id、最近写入时刻、还剩几帧没弹'),
     }),
     render: (args, value) => [{ type: 'text', text: describeCheck(args, value) }],
   },

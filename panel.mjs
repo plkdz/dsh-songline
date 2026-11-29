@@ -262,8 +262,8 @@ export function collectPanelState(now = new Date()) {
     data.stacksError = String(error?.message ?? error)
   }
 
-  // 空小栈的分档 —— 它们**不会**出现在上面那个列表里：列表只收「还有未弹帧」的会话，
-  // 而能标记/能清的前提恰恰是「一帧都没剩」。
+  // 小栈的分档 —— 过了标记线/删除线的会话都列在这里，不管它还剩几帧没弹：
+  // 没弹完的照样到期（2026-11-30 改的口径），页面上得看得见「这次会丢掉几帧」。
   try {
     const scan = scanPrunableStacks(now)
     data.prunable = {
@@ -275,6 +275,7 @@ export function collectPanelState(now = new Date()) {
         sessionId: item.sessionId,
         lastWrite: item.lastWrite,
         popped: item.popped,
+        frames: item.frames,
         expired: scan.expired.includes(item),
       })),
       skipped: scan.skipped.length,

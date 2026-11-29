@@ -159,20 +159,21 @@ export async function attach(ctx, config = {}) {
   // 写侧九个工具。合在这一个插件里，patch 里就只挂一处 —— 少一处会加载失败的地方。
   registerRegisters(ctx)
 
-  // 空小栈的清理：插件加载时扫一次，超过 `stackTtlDays`（默认 7 天）的空壳删掉。
+  // 小栈的清理：插件加载时扫一次，超过 `stackTtlDays`（默认 7 天）的目录删掉 —— 不管它还
+  // 剩几帧没弹（2026-11-30 主人定的口径：1 天标记、7 天照删）。
   //
-  // 为什么不挂定时器：栈只在会话里被写，加载这一次足够把陈年空壳收掉；常驻定时器要多一份
+  // 为什么不挂定时器：栈只在会话里被写，加载这一次足够把陈年旧栈收掉；常驻定时器要多一份
   // 生命周期管理，而这个仓库刻意不引第三方依赖、也不爱多开后台任务。
   //
-  // 边界全在 `store.mjs` 的 `judgeStack`：有未弹帧的一律不删、读盘不干净的一律不删、
-  // 删之前再判一次。这里只管记账，出什么事都不影响插件的其他部分。
+  // 边界全在 `store.mjs` 的 `judgeStack`：读盘不干净的一律不删、删之前再判一次；
+  // 没弹完的帧不豁免，但要在日志里写清丢了几帧 —— 不能让它无声消失。
   try {
     const pruned = pruneStacks()
     if (pruned.removed.length > 0) {
       const list = pruned.removed
-        .map(item => `${item.sessionId}（最近写入 ${item.lastWrite}，原有 ${item.popped} 帧归档）`)
+        .map(item => `${item.sessionId}（最近写入 ${item.lastWrite}，原有 ${item.popped} 帧归档${item.frames > 0 ? `，${item.frames} 帧没弹` : ''}）`)
         .join('、')
-      ctx.logger.info(`songline: 清掉 ${pruned.removed.length} 个过期空小栈：${list}`)
+      ctx.logger.info(`songline: 清掉 ${pruned.removed.length} 个过期小栈：${list}`)
     }
     for (const item of pruned.skipped) {
       ctx.logger.warn(`songline: 小栈 ${item.sessionId} 没清：${item.reason}`)

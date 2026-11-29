@@ -667,12 +667,17 @@ export function popStack(sessionId, note) {
  * 这是**唯一**一份判定逻辑 —— `scanPrunableStacks`（只读预览）和 `pruneStacks`（真删）
  * 都走它。两处各写一套，迟早出现「预览说不该删、真删却删了」。
  *
- * ## 三条全中才算能删（缺一条就留）
+ * ## 两条全中才算能删（缺一条就留）
  *
- * 1. 顶层**没有未弹帧** —— 有帧的永远不动，哪怕放了三个月。帧是还没想完的事；
- * 2. 顶层和 `popped/` 里所有帧文件的 mtime **都早于**删除线；
- * 3. 读盘干净：只认 `*.json` 文件和 `popped/` 目录。出现坏帧、`.tmp` 残留、链接或
+ * 1. 顶层和 `popped/` 里所有帧文件的 mtime **都早于**删除线；
+ * 2. 读盘干净：只认 `*.json` 文件和 `popped/` 目录。出现坏帧、`.tmp` 残留、链接或
  *    别的目录一律跳过并报出来 —— 那说明有人绕过这个插件在写，清理不该替它擦屁股。
+ *
+ * ## 未弹帧不豁免，只报数
+ *
+ * 顶层还压着几帧，说明那件事没想完。但「没想完」不是免死牌（2026-11-30 主人定的口径：
+ * 1 天标记、7 天照删）—— 帧数只进 `frames` 和 reason 文案，删除线照算。
+ * 真删的时候要把「丢了 N 帧」写进日志（`pruneStacks` 的返回值带着 `frames`）。
  *
  * ## 会话日志查不到，不作为判据
  *
@@ -683,13 +688,14 @@ export function popStack(sessionId, note) {
  * @param now - 当前时刻。
  * @param ttlMs - 删除线（毫秒）。
  * @param markMs - 标记线（毫秒）。
- * @returns `{ sessionId, verdict, reason, lastWrite, popped }`；
- *   verdict 取 `frame`（还有未弹帧）/ `empty`（空目录）/ `fresh`（没到标记线）/
- *   `marked`（过了标记线）/ `expired`（过了删除线）/ `skip`（读盘不干净，一律不动）。
+ * @returns `{ sessionId, verdict, reason, lastWrite, popped, frames }`；
+ *   verdict 取 `empty`（空目录）/ `fresh`（没到标记线）/ `marked`（过了标记线）/
+ *   `expired`（过了删除线）/ `skip`（读盘不干净，一律不动）；
+ *   `frames` 是顶层还没弹的帧数（0 表示空的），`popped` 是 `popped/` 里的归档帧数。
  */
 function judgeStack(sessionId, now, ttlMs, markMs) {
   const dir = join(getStateRoot(), 'stack', 'small', sessionId)
-  const skip = reason => ({ sessionId, verdict: 'skip', reason, lastWrite: null, popped: 0 })
+  const skip = reason => ({ sessionId, verdict: 'skip', reason, lastWrite: null, popped: 0, frames: null })
 
   let entries
   try {
@@ -703,10 +709,9 @@ function judgeStack(sessionId, now, ttlMs, markMs) {
     return skip(`有陌生条目（${foreign.slice(0, 3).map(entry => entry.name).join('、')}），像是有人绕过插件在写`)
   }
 
+  // 顶层还压着几帧，只记账，不挡清理：那几帧会跟着目录一起没了，所以要报出来。
   const frameFiles = entries.filter(entry => entry.isFile())
-  if (frameFiles.length > 0) {
-    return { sessionId, verdict: 'frame', reason: `还有 ${frameFiles.length} 帧没弹`, lastWrite: null, popped: 0 }
-  }
+  const frames = frameFiles.length
 
   let poppedNames = []
   if (entries.some(entry => entry.name === 'popped')) {
@@ -735,26 +740,31 @@ function judgeStack(sessionId, now, ttlMs, markMs) {
   }
 
   // 空目录（连 popped 都是空的）：判断不了「最后动过」，就不动它。
-  if (latest === 0) return { sessionId, verdict: 'empty', reason: '空目录，没有可判断的写入时刻', lastWrite: null, popped: 0 }
+  if (latest === 0) return { sessionId, verdict: 'empty', reason: '空目录，没有可判断的写入时刻', lastWrite: null, popped: 0, frames }
 
   const lastWrite = localIso(new Date(latest))
   const age = now.getTime() - latest
   const popped = poppedNames.length
-  if (age <= markMs) return { sessionId, verdict: 'fresh', reason: `最近写入 ${lastWrite}`, lastWrite, popped }
+  const frameNote = frames > 0 ? `，还有 ${frames} 帧没弹` : ''
+  if (age <= markMs) return { sessionId, verdict: 'fresh', reason: `最近写入 ${lastWrite}${frameNote}`, lastWrite, popped, frames }
   if (age <= ttlMs) {
-    return { sessionId, verdict: 'marked', reason: `最近写入 ${lastWrite}，过了标记线、没到删除线`, lastWrite, popped }
+    return { sessionId, verdict: 'marked', reason: `最近写入 ${lastWrite}，过了标记线、没到删除线${frameNote}`, lastWrite, popped, frames }
   }
   return {
     sessionId,
     verdict: 'expired',
-    reason: `最近写入 ${lastWrite}，超过 ${Math.round(ttlMs / 86400000)} 天`,
+    reason: `最近写入 ${lastWrite}，超过 ${Math.round(ttlMs / 86400000)} 天${frameNote}`,
     lastWrite,
     popped,
+    frames,
   }
 }
 
 /**
  * 扫一遍所有会话小栈，分档：标记级 / 删除级 / 保留 / 读不了。
+ *
+ * `kept` 里既有没有帧的空壳，也有「还压着帧、只是还没到期」的会话 —— 两种情况都还没到
+ * 该动的时刻，区别看各自的 `frames`。
  *
  * **只读**：这个函数不删任何东西，删除走 `pruneStacks`。
  *
@@ -795,10 +805,11 @@ export function scanPrunableStacks(now = new Date()) {
 }
 
 /**
- * 真删过期的空小栈。**唯一会删小栈的地方。**
+ * 真删过期的会话小栈（**不管还剩几帧没弹**）。**唯一会删小栈的地方。**
  *
  * 删除前对每个目录**再判一次**：扫描与删除之间隔着若干次读盘，万一这会儿有人又往里写了帧，
  * 第一次的判定就不作数了 —— 宁可这一轮不删，也不能删掉刚写进去的东西。
+ * 删掉的条目里带着 `frames`（没弹的帧数）与 `popped`（归档帧数），调用方要把它写进日志。
  *
  * @param now - 当前时刻，测试用。
  * @returns `{ removed, skipped, scan }`；`removed` 是删掉的目录（带当时的判定），
