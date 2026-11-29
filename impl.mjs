@@ -143,7 +143,7 @@ function userMessage({ text }) {
  * @param ctx - 插件上下文（要带 `agents` 和 `tools` 服务）。
  * @param config - 入口校验过的配置。
  */
-export function attach(ctx, config = {}) {
+export async function attach(ctx, config = {}) {
   configure(config)
   configureStore({
     dataDir: config.dataDir,
@@ -156,6 +156,25 @@ export function attach(ctx, config = {}) {
 
   // 写侧九个工具。合在这一个插件里，patch 里就只挂一处 —— 少一处会加载失败的地方。
   registerRegisters(ctx)
+
+  // 只读状态面板。挂在 DSH Web 那台服务器上（`/songline`）；webServer 服务不在场
+  // （headless profile）时 `panel.registerPanel` 内部那次 `ctx.inject` 不会执行，其余照旧。
+  //
+  // 走带时间戳的动态 import，理由和入口那层一样：面板会反复调样式，静态 import
+  // 就得 push + 重装 + 重启才看得见改动。panel.mjs 与 store.mjs 之间的 import 不带
+  // query，所以拿到的仍是已经 `configureStore` 过的那一份 —— 数据根不会退回默认值。
+  //
+  // `panel: false` 关掉它：这条路由不经过 Web 自己的登录态，值不值得一直开着由部署方定。
+  if (config.panel !== false) {
+    try {
+      const panel = await import(`./panel.mjs?v=${Date.now()}`)
+      panel.registerPanel(ctx)
+    } catch (error) {
+      // 面板是附加视图，挂不上（比如 webServer 的 API 变了）不能拖垮简报和九个工具。
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+      ctx.logger.warn(`songline: 状态面板没挂上：${detail}`)
+    }
+  }
 
   // sessionId → 上次注入时的状态指纹。
   //

@@ -601,7 +601,10 @@ export function readStack(sessionId) {
     if (seen.has(frame.what)) duplicated += 1
     seen.add(frame.what)
   }
-  return { frames, duplicated }
+  // `broken` 必须一起返回：`fingerprint` 拿它算「另有 n 帧读不出来」那一句，
+  // 状态面板拿它标「这个小栈坏了」。只返回 frames 的话，读坏的帧就等于静默消失 ——
+  // 层数变小，简报照常报「2 层」，谁都看不出来（2026-11-30 codex 复核指出实现与注释不符）。
+  return { frames, duplicated, broken }
 }
 
 /**

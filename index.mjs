@@ -32,6 +32,7 @@ const DEFAULTS = {
   contextTtlMinutes: 1440,
   warnTtlDays: 7,
   takenStaleMinutes: 120,
+  panel: true,
 }
 
 /** 配置字段名集合，用来拦拼错的键。 */
@@ -53,6 +54,9 @@ function validateField(field, value) {
   }
   if (field === 'dataDir') {
     return typeof value === 'string' ? undefined : { message: 'expected string' }
+  }
+  if (field === 'panel') {
+    return typeof value === 'boolean' ? undefined : { message: 'expected boolean' }
   }
   if (field === 'briefLines' || field === 'focusChars'
     || field === 'focusTtlMinutes' || field === 'contextTtlMinutes'
@@ -109,5 +113,5 @@ export const Config = {
  */
 export async function apply(ctx, config) {
   const impl = await import(`./impl.mjs?v=${Date.now()}`)
-  impl.attach(ctx, config ?? DEFAULTS)
+  await impl.attach(ctx, config ?? DEFAULTS)
 }
