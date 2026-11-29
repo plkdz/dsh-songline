@@ -66,16 +66,28 @@ export function configure(config = {}) {
  * @param agent - 这一轮拿到的 agent。
  * @returns 匹配到的工作区根（就是 cwd），或 `undefined`（不该注入）。
  */
-function matchedWorkspace(agent) {
+export function matchedWorkspace(agent) {
   const cwd = agent?.session?.header?.cwd
   if (typeof cwd !== 'string' || cwd.length === 0) return undefined
   if (settings.workspaces.length === 0) return cwd
 
-  const actual = cwd.toLowerCase()
+  // 两边都先归一：Windows 上 `D:\a\b` 和 `D:/a/b` 是同一个目录。
+  // 只比 lowercase 的话，「配置里写了正斜杠」这一种写法会静默失效 ——
+  // 它的表现是「简报不出现」，属于最难查的那类，所以宁可多归一一步。
   for (const root of settings.workspaces) {
-    if (root.replace(/[\\/]+$/, '').toLowerCase() === actual) return cwd
+    if (normalizePath(root) === normalizePath(cwd)) return cwd
   }
   return undefined
+}
+
+/**
+ * 路径归一：分隔符统一成 `/`、去掉尾部斜杠、转小写。
+ * 只用来比较，不拿去拼文件路径。
+ * @param path - 任意写法的工作区路径。
+ * @returns 可比较的字符串。
+ */
+export function normalizePath(path) {
+  return String(path).replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase()
 }
 
 /**
