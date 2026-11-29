@@ -596,14 +596,11 @@ function describeSet(args, value) {
  */
 function describePush(args, value) {
   const pushed = value.pushed ?? []
-  const skipped = value.skipped ?? []
+  const echoed = value.echoed ?? []
   const head = pushed.length === 0 ? '没有新帧' : `压入 ${pushed.length} 帧`
-  const tail = skipped.length === 0
+  const tail = echoed.length === 0
     ? ''
-    : `；${skipped.length} 帧跳过：`
-      + skipped.map(item => (item.reason === '本批重复'
-        ? `「${clip(item.what, 30)}」这一批里重复了`
-        : `「${clip(item.what, 30)}」已在第 ${item.depth} 层`)).join('，')
+    : `；其中 ${echoed.length} 帧与栈里同名（「${clip(echoed[0], 30)}」等），照压了 —— 栈允许重复`
   return `${head}，小栈现在 ${value.depth} 层${tail}。`
 }
 
@@ -629,7 +626,7 @@ function describePeek(args, value) {
   const frames = value.frames ?? []
   if (frames.length === 0) return '小栈是空的。'
   const top = frames[0]
-  const duplicate = value.duplicated > 0 ? `，有 ${value.duplicated} 帧重复` : ''
+  const duplicate = value.duplicated > 0 ? `，其中 ${value.duplicated} 帧与别的帧同名` : ''
   return `${value.depth} 层${duplicate}，顶帧（第 ${top.depth} 层）：「${clip(top.what, 40)}」。`
 }
 
@@ -874,12 +871,13 @@ const TOOL_REG_SET = tool({
 
 // ---------------------------------------------------------------- stack_push
 
-/** 压小栈帧；重复的帧跳过，不报错。 */
+/** 压小栈帧；同名帧照压，只在返回里说一声。 */
 const TOOL_STACK_PUSH = tool({
   name: 'stack_push',
   description: '往这一场会话的小栈压帧，可以一次压多条（一次压好整段路，别边走边压）。'
-    + 'frames 是字符串数组，每条一句话说清「下一步要干什么」。栈里已经有一样的帧时跳过那一条，'
-    + '返回里会说明它已在第几层 —— 这是「绕了」的信号，跳过不报错。栈按会话隔离。',
+    + 'frames 是字符串数组，每条一句话说清「下一步要干什么」。**同名帧照压，不会被跳过** —— '
+    + '栈允许同一个问题出现在不同深度上（递归展开时很常见），返回里会说明哪几条与栈里同名，'
+    + '那只是提醒，不是错误。栈按会话隔离。',
   parameters: {
     frames: need({ type: 'array', items: { type: 'string' } }, '要压的帧，一条一句；可以一次给多条。'),
   },
@@ -890,11 +888,7 @@ const TOOL_STACK_PUSH = tool({
         what: need({ type: 'string' }),
         depth: need({ type: 'integer' }),
       }) }),
-      skipped: need({ type: 'array', items: recordOf({
-        what: need({ type: 'string' }),
-        depth: need({ type: 'integer' }, '已在的那一帧的层号；本批重复时为 0'),
-        reason: need({ type: 'string' }, '已在栈里 / 本批重复'),
-      }) }),
+      echoed: need({ type: 'array', items: { type: 'string' } }, '与栈里已有帧同名的那些帧；照压了，只是说一声'),
     }),
     render: (args, value) => [{ type: 'text', text: describePush(args, value) }],
   },
@@ -909,26 +903,16 @@ const TOOL_STACK_PUSH = tool({
     }
 
     const before = readStack(sessionId)
-    const known = new Map(before.frames.map(frame => [frame.what, frame.depth ?? 0]))
-    const accepted = []
-    const skipped = []
-    for (const what of cleaned) {
-      if (known.has(what)) {
-        skipped.push({ what, depth: known.get(what), reason: '已在栈里' })
-        continue
-      }
-      if (accepted.includes(what)) {
-        skipped.push({ what, depth: 0, reason: '本批重复' })
-        continue
-      }
-      accepted.push(what)
-    }
+    const known = new Set(before.frames.map(frame => frame.what))
+    // 同名帧不算「绕」，照压 —— 栈允许同一个问题出现在不同深度上。
+    // 只把这件事说出来，让人自己判断是不是真压重了。
+    const echoed = cleaned.filter(what => known.has(what))
 
-    const pushed = accepted.length === 0 ? [] : pushStack(sessionId, accepted)
+    const pushed = pushStack(sessionId, cleaned)
     return Promise.resolve({
       depth: before.frames.length + pushed.length,
       pushed: pushed.map(frame => ({ what: frame.what, depth: frame.depth })),
-      skipped,
+      echoed,
     })
   },
 })

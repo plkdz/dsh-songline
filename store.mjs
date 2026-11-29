@@ -558,9 +558,10 @@ export function pushStack(sessionId, frames) {
 
   const pushed = []
   for (const what of frames) {
-    // 拦重复不拦深度：栈里已经有一条一样的，那才叫绕。
-    if (existing.some(frame => frame.what === what) || pushed.some(frame => frame.what === what)) continue
-
+    // 同名照压，不去重：栈的语义就是允许同一件事出现多次。
+    // 递归展开时尤其常见 —— 两个不同的父问题可能都要「把 1 号盘从 A 搬到 C」，
+    // 那不是「绕了」，那是栈上真实存在的两个位置。以前按内容去重，
+    // 会在压三条时静默吞掉一条，栈少一截而调用方以为压满了（2026-11-29 实测）。
     const now = new Date()
     const frame = {
       id: `${stamp(now)}-${nonce()}`,
