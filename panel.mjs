@@ -40,6 +40,7 @@ import {
   readQueueState,
   readRegisters,
   readStack,
+  scanPrunableStacks,
   takenStaleMs,
 } from './store.mjs'
 
@@ -259,6 +260,27 @@ export function collectPanelState(now = new Date()) {
   } catch (error) {
     data.stacks = []
     data.stacksError = String(error?.message ?? error)
+  }
+
+  // 空小栈的分档 —— 它们**不会**出现在上面那个列表里：列表只收「还有未弹帧」的会话，
+  // 而能标记/能清的前提恰恰是「一帧都没剩」。
+  try {
+    const scan = scanPrunableStacks(now)
+    data.prunable = {
+      markDays: scan.markDays,
+      ttlDays: scan.ttlDays,
+      marked: scan.marked.length,
+      expired: scan.expired.length,
+      sessions: [...scan.expired, ...scan.marked].slice(0, 5).map(item => ({
+        sessionId: item.sessionId,
+        lastWrite: item.lastWrite,
+        popped: item.popped,
+        expired: scan.expired.includes(item),
+      })),
+      skipped: scan.skipped.length,
+    }
+  } catch (error) {
+    data.prunable = { markDays: 0, ttlDays: 0, marked: 0, expired: 0, sessions: [], skipped: 0, error: String(error?.message ?? error) }
   }
 
   return data

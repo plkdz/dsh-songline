@@ -1,10 +1,10 @@
 {
   "name": "dsh-songline",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/shapes.mjs && node tests/queue.mjs && node tests/registers.mjs && node tests/workspace.mjs && node tests/compress.mjs && node tests/stack.mjs && node tests/panel.mjs && node tests/hanoi.mjs 5 && node tests/hanoi.mjs 4"
+    "test": "node tests/shapes.mjs && node tests/queue.mjs && node tests/registers.mjs && node tests/workspace.mjs && node tests/compress.mjs && node tests/stack.mjs && node tests/panel.mjs && node tests/stack-prune.mjs && node tests/hanoi.mjs 5 && node tests/hanoi.mjs 4"
   },
   "description": "DeepSeek Harness plugin: a cross-session songline — brief every session with what the last one left behind (focus, scene, queue, small stack) and give the model nine tools to write it back.",
   "keywords": [

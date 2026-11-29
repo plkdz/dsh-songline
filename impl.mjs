@@ -16,7 +16,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { configureStore, fingerprint, readQueueState, readRegisters, readStack } from './store.mjs'
+import { configureStore, fingerprint, pruneStacks, readQueueState, readRegisters, readStack } from './store.mjs'
 import { collectFingerprintParts, configureBrief, readMemoryRecent, readTodos, renderBrief } from './brief.mjs'
 import { registerRegisters } from './tools.mjs'
 
@@ -151,11 +151,36 @@ export async function attach(ctx, config = {}) {
     contextTtlMinutes: config.contextTtlMinutes,
     warnTtlDays: config.warnTtlDays,
     takenStaleMinutes: config.takenStaleMinutes,
+    stackTtlDays: config.stackTtlDays,
+    stackMarkDays: config.stackMarkDays,
   })
   configureBrief({ briefLines: settings.briefLines, focusChars: settings.focusChars })
 
   // 写侧九个工具。合在这一个插件里，patch 里就只挂一处 —— 少一处会加载失败的地方。
   registerRegisters(ctx)
+
+  // 空小栈的清理：插件加载时扫一次，超过 `stackTtlDays`（默认 7 天）的空壳删掉。
+  //
+  // 为什么不挂定时器：栈只在会话里被写，加载这一次足够把陈年空壳收掉；常驻定时器要多一份
+  // 生命周期管理，而这个仓库刻意不引第三方依赖、也不爱多开后台任务。
+  //
+  // 边界全在 `store.mjs` 的 `judgeStack`：有未弹帧的一律不删、读盘不干净的一律不删、
+  // 删之前再判一次。这里只管记账，出什么事都不影响插件的其他部分。
+  try {
+    const pruned = pruneStacks()
+    if (pruned.removed.length > 0) {
+      const list = pruned.removed
+        .map(item => `${item.sessionId}（最近写入 ${item.lastWrite}，原有 ${item.popped} 帧归档）`)
+        .join('、')
+      ctx.logger.info(`songline: 清掉 ${pruned.removed.length} 个过期空小栈：${list}`)
+    }
+    for (const item of pruned.skipped) {
+      ctx.logger.warn(`songline: 小栈 ${item.sessionId} 没清：${item.reason}`)
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+    ctx.logger.warn(`songline: 清空小栈时出错（不影响其他功能）：${detail}`)
+  }
 
   // 只读状态面板。挂在 DSH Web 那台服务器上（`/songline`）；webServer 服务不在场
   // （headless profile）时 `panel.registerPanel` 内部那次 `ctx.inject` 不会执行，其余照旧。

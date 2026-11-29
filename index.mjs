@@ -33,6 +33,8 @@ const DEFAULTS = {
   warnTtlDays: 7,
   takenStaleMinutes: 120,
   panel: true,
+  stackTtlDays: 7,
+  stackMarkDays: 1,
 }
 
 /** 配置字段名集合，用来拦拼错的键。 */
@@ -60,7 +62,8 @@ function validateField(field, value) {
   }
   if (field === 'briefLines' || field === 'focusChars'
     || field === 'focusTtlMinutes' || field === 'contextTtlMinutes'
-    || field === 'warnTtlDays' || field === 'takenStaleMinutes') {
+    || field === 'warnTtlDays' || field === 'takenStaleMinutes'
+    || field === 'stackTtlDays' || field === 'stackMarkDays') {
     return Number.isInteger(value) && value > 0 ? undefined : { message: 'expected a positive integer' }
   }
   return { message: `unknown field ${JSON.stringify(field)}` }

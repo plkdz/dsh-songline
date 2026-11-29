@@ -36,6 +36,7 @@ function defaultStateRoot() {
  * @param input.contextTtlMinutes - `现场` / `规矩` 的默认寿命（分钟）。
  * @param input.warnTtlDays - `坑` 的默认寿命（天）。
  * @param input.takenStaleMinutes - 认领超多少分钟提示「可能卡住」。
+ * @param input.stackTtlDays - 空小栈的保留期（天），只用来标记「可清理」，不自动删。
  */
 export function configureStore({
   dataDir,
@@ -43,14 +44,20 @@ export function configureStore({
   contextTtlMinutes,
   warnTtlDays,
   takenStaleMinutes: staleMinutes,
+  stackTtlDays: stackDays,
+  stackMarkDays: markDays,
 } = {}) {
   stateRoot = typeof dataDir === 'string' && dataDir.trim().length > 0 ? dataDir.trim() : defaultStateRoot()
   ttlMinutes = { ...DEFAULT_TTL_MINUTES }
   takenStaleMinutes = DEFAULT_TAKEN_STALE_MINUTES
+  stackTtlDays = DEFAULT_STACK_TTL_DAYS
+  stackMarkDays = DEFAULT_STACK_MARK_DAYS
   if (Number.isFinite(focusTtlMinutes) && focusTtlMinutes > 0) ttlMinutes.focus = focusTtlMinutes
   if (Number.isFinite(contextTtlMinutes) && contextTtlMinutes > 0) ttlMinutes.context = contextTtlMinutes
   if (Number.isFinite(warnTtlDays) && warnTtlDays > 0) ttlMinutes.warn = warnTtlDays
   if (Number.isFinite(staleMinutes) && staleMinutes > 0) takenStaleMinutes = staleMinutes
+  if (Number.isFinite(stackDays) && stackDays > 0) stackTtlDays = stackDays
+  if (Number.isFinite(markDays) && markDays > 0) stackMarkDays = markDays
 }
 
 /**
@@ -80,6 +87,12 @@ export const QUEUE_STATES = ['pending', 'taken', 'done', 'stale', 'bad', 'archiv
 const DEFAULT_TTL_MINUTES = { focus: 120, context: 1440, warn: 10080 }
 const DEFAULT_TAKEN_STALE_MINUTES = 120
 
+/** 空小栈（没有未弹帧）的默认保留期，天。过了这条线就自动删。 */
+const DEFAULT_STACK_TTL_DAYS = 7
+
+/** 空小栈过多少天开始标记「可清理」，天。标记只是提示，不删。 */
+const DEFAULT_STACK_MARK_DAYS = 1
+
 /**
  * 各槽的默认寿命（分钟），`Config` 可覆盖；`until` 显式给了就再覆盖它。
  *
@@ -90,6 +103,28 @@ let ttlMinutes = { ...DEFAULT_TTL_MINUTES }
 
 /** 认领超过多少分钟算「可能卡住」。简报、指纹、配置校验共用这一个值。 */
 let takenStaleMinutes = DEFAULT_TAKEN_STALE_MINUTES
+
+/** 空小栈的保留期，天。`configureStore` 覆盖。 */
+let stackTtlDays = DEFAULT_STACK_TTL_DAYS
+
+/** 空小栈开始标记「可清理」的天数。`configureStore` 覆盖。 */
+let stackMarkDays = DEFAULT_STACK_MARK_DAYS
+
+/**
+ * 空小栈留多久（毫秒）—— 过了这一条就**自动删**。面板和 `reg_check` 都用它，只有一处口径。
+ * @returns 毫秒数。
+ */
+export function stackTtlMs() {
+  return stackTtlDays * 24 * 60 * 60 * 1000
+}
+
+/**
+ * 空小栈过多久开始标记「可清理」（毫秒）。只标记，不删。
+ * @returns 毫秒数。
+ */
+export function stackMarkMs() {
+  return stackMarkDays * 24 * 60 * 60 * 1000
+}
 
 /**
  * 某个槽的默认寿命。
@@ -624,6 +659,174 @@ export function popStack(sessionId, note) {
   writeJson(join(popped, `${top.id}.json`), { ...top, ...note === undefined ? {} : { note }, poppedAt: localIso() })
   rmSync(join(dir, `${top.id}.json`), { force: true })
   return top
+}
+
+/**
+ * 判一个会话的小栈目录：能删吗、为什么。
+ *
+ * 这是**唯一**一份判定逻辑 —— `scanPrunableStacks`（只读预览）和 `pruneStacks`（真删）
+ * 都走它。两处各写一套，迟早出现「预览说不该删、真删却删了」。
+ *
+ * ## 三条全中才算能删（缺一条就留）
+ *
+ * 1. 顶层**没有未弹帧** —— 有帧的永远不动，哪怕放了三个月。帧是还没想完的事；
+ * 2. 顶层和 `popped/` 里所有帧文件的 mtime **都早于**删除线；
+ * 3. 读盘干净：只认 `*.json` 文件和 `popped/` 目录。出现坏帧、`.tmp` 残留、链接或
+ *    别的目录一律跳过并报出来 —— 那说明有人绕过这个插件在写，清理不该替它擦屁股。
+ *
+ * ## 会话日志查不到，不作为判据
+ *
+ * 「这个会话 id 在 `~/.dsh/sessions` 里查不到」听上去像铁证，但那份日志本身也会被归档
+ * 或清理，拿它当删除依据等于把「日志没了」判成「栈没用了」。它只适合当提示。
+ *
+ * @param sessionId - 会话 id（就是目录名）。
+ * @param now - 当前时刻。
+ * @param ttlMs - 删除线（毫秒）。
+ * @param markMs - 标记线（毫秒）。
+ * @returns `{ sessionId, verdict, reason, lastWrite, popped }`；
+ *   verdict 取 `frame`（还有未弹帧）/ `empty`（空目录）/ `fresh`（没到标记线）/
+ *   `marked`（过了标记线）/ `expired`（过了删除线）/ `skip`（读盘不干净，一律不动）。
+ */
+function judgeStack(sessionId, now, ttlMs, markMs) {
+  const dir = join(getStateRoot(), 'stack', 'small', sessionId)
+  const skip = reason => ({ sessionId, verdict: 'skip', reason, lastWrite: null, popped: 0 })
+
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    return skip(`目录读不出来：${error?.message ?? error}`)
+  }
+
+  const foreign = entries.filter(entry => !(entry.isFile() && entry.name.endsWith('.json')) && entry.name !== 'popped')
+  if (foreign.length > 0) {
+    return skip(`有陌生条目（${foreign.slice(0, 3).map(entry => entry.name).join('、')}），像是有人绕过插件在写`)
+  }
+
+  const frameFiles = entries.filter(entry => entry.isFile())
+  if (frameFiles.length > 0) {
+    return { sessionId, verdict: 'frame', reason: `还有 ${frameFiles.length} 帧没弹`, lastWrite: null, popped: 0 }
+  }
+
+  let poppedNames = []
+  if (entries.some(entry => entry.name === 'popped')) {
+    try {
+      poppedNames = readdirSync(join(dir, 'popped'), { withFileTypes: true })
+    } catch (error) {
+      return skip(`popped 读不出来：${error?.message ?? error}`)
+    }
+    const bad = poppedNames.filter(entry => !(entry.isFile() && entry.name.endsWith('.json')))
+    if (bad.length > 0) {
+      return skip(`popped/ 里有不是帧的东西（${bad.slice(0, 3).map(entry => entry.name).join('、')}）`)
+    }
+  }
+
+  let latest = 0
+  for (const path of [
+    ...frameFiles.map(file => join(dir, file.name)),
+    ...poppedNames.map(file => join(dir, 'popped', file.name)),
+  ]) {
+    try {
+      const stamp = statSync(path).mtimeMs
+      if (stamp > latest) latest = stamp
+    } catch (error) {
+      return skip(`帧文件 stat 失败：${error?.message ?? error}`)
+    }
+  }
+
+  // 空目录（连 popped 都是空的）：判断不了「最后动过」，就不动它。
+  if (latest === 0) return { sessionId, verdict: 'empty', reason: '空目录，没有可判断的写入时刻', lastWrite: null, popped: 0 }
+
+  const lastWrite = localIso(new Date(latest))
+  const age = now.getTime() - latest
+  const popped = poppedNames.length
+  if (age <= markMs) return { sessionId, verdict: 'fresh', reason: `最近写入 ${lastWrite}`, lastWrite, popped }
+  if (age <= ttlMs) {
+    return { sessionId, verdict: 'marked', reason: `最近写入 ${lastWrite}，过了标记线、没到删除线`, lastWrite, popped }
+  }
+  return {
+    sessionId,
+    verdict: 'expired',
+    reason: `最近写入 ${lastWrite}，超过 ${Math.round(ttlMs / 86400000)} 天`,
+    lastWrite,
+    popped,
+  }
+}
+
+/**
+ * 扫一遍所有会话小栈，分档：标记级 / 删除级 / 保留 / 读不了。
+ *
+ * **只读**：这个函数不删任何东西，删除走 `pruneStacks`。
+ *
+ * @param now - 当前时刻，测试用。
+ * @returns `{ markDays, ttlDays, marked, expired, kept, skipped }`。
+ */
+export function scanPrunableStacks(now = new Date()) {
+  const ttlMs = stackTtlMs()
+  const markMs = stackMarkMs()
+  const result = {
+    markDays: Math.round(markMs / 86400000),
+    ttlDays: Math.round(ttlMs / 86400000),
+    marked: [],
+    expired: [],
+    kept: [],
+    skipped: [],
+  }
+
+  let names
+  try {
+    names = readdirSync(join(getStateRoot(), 'stack', 'small'), { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name)
+  } catch {
+    // 还没人用过小栈 —— 不是问题，也没什么可清的。
+    return result
+  }
+
+  for (const sessionId of names) {
+    const verdict = judgeStack(sessionId, now, ttlMs, markMs)
+    if (verdict.verdict === 'skip') result.skipped.push(verdict)
+    else if (verdict.verdict === 'expired') result.expired.push(verdict)
+    else if (verdict.verdict === 'marked') result.marked.push(verdict)
+    else result.kept.push(verdict)
+  }
+
+  return result
+}
+
+/**
+ * 真删过期的空小栈。**唯一会删小栈的地方。**
+ *
+ * 删除前对每个目录**再判一次**：扫描与删除之间隔着若干次读盘，万一这会儿有人又往里写了帧，
+ * 第一次的判定就不作数了 —— 宁可这一轮不删，也不能删掉刚写进去的东西。
+ *
+ * @param now - 当前时刻，测试用。
+ * @returns `{ removed, skipped, scan }`；`removed` 是删掉的目录（带当时的判定），
+ *   `skipped` 是删前复核发现不该删或删不掉的。
+ */
+export function pruneStacks(now = new Date()) {
+  const ttlMs = stackTtlMs()
+  const markMs = stackMarkMs()
+  const scan = scanPrunableStacks(now)
+  const removed = []
+  // 扫描阶段就判定「不能碰」的，也算「这次没清」—— 日志里要能回答「那个目录为什么还在」。
+  const skipped = [...scan.skipped]
+
+  for (const item of scan.expired) {
+    const again = judgeStack(item.sessionId, now, ttlMs, markMs)
+    if (again.verdict !== 'expired') {
+      skipped.push({ sessionId: item.sessionId, reason: `删前复核变了：${again.reason}` })
+      continue
+    }
+    try {
+      rmSync(join(getStateRoot(), 'stack', 'small', item.sessionId), { recursive: true, force: true })
+      removed.push(again)
+    } catch (error) {
+      skipped.push({ sessionId: item.sessionId, reason: `删不掉：${error?.message ?? error}` })
+    }
+  }
+
+  return { removed, skipped, scan }
 }
 
 // ---------------------------------------------------------------- 指纹

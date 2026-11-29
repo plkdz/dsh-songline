@@ -218,7 +218,7 @@
 </div>
 
 <div class="card">
-  <h2>小栈 <span class="count" id="stack-count"></span><span class="grow"></span><span class="sub">所有会话，顶帧在上</span></h2>
+  <h2>小栈 <span class="count" id="stack-count"></span><span class="grow"></span><span class="sub" id="stack-note"></span></h2>
   <div class="stack-grid" id="stacks"></div>
 </div>
 
@@ -404,6 +404,14 @@ function render(data) {
 
   $('stack-count').textContent = (data.stacks ?? []).length + ' 个会话'
   $('stacks').innerHTML = renderStacks(data.stacks)
+
+  // 空栈的分档：过标记线的还留着，过删除线的下次插件加载会被自动清掉。
+  const pr = data.prunable ?? {}
+  const stackNote = []
+  if (pr.expired > 0) stackNote.push(pr.expired + ' 个空栈过 ' + pr.ttlDays + ' 天，下次加载会清')
+  if (pr.marked > 0) stackNote.push(pr.marked + ' 个过 ' + pr.markDays + ' 天待清')
+  if (pr.skipped > 0) stackNote.push(pr.skipped + ' 个读不了没动')
+  $('stack-note').textContent = stackNote.length ? stackNote.join(' · ') : '所有会话，顶帧在上'
 
   const problems = []
   if (data.panelError) problems.push('面板读盘失败：' + data.panelError)
