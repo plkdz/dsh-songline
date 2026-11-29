@@ -64,6 +64,9 @@ function todosDir() {
 const CLIP_TITLE = 60
 const CLIP_DETAIL = 300
 
+/** 单槽读回时那一句话里的值上限（字）。超过就得提示「detail: true 看全文」。 */
+const CLIP_SUMMARY = 120
+
 /** 月目录长这样；`archive/` 之类不参与寄存器检查。 */
 const MONTH_DIR = /^\d{4}-\d{2}$/
 
@@ -160,11 +163,11 @@ function when(iso) {
  * @param value - 任意槽值。
  * @returns 一段短文本。
  */
-function summarize(value) {
+function summarize(value, limit = CLIP_SUMMARY) {
   if (value === undefined) return '（无值）'
   // `JSON.stringify` 对函数、Symbol 会返回 undefined，所以下一步不能假定一定拿到字符串。
   const text = typeof value === 'string' ? value : JSON.stringify(value)
-  return clip(typeof text === 'string' ? text : String(value), 120)
+  return clip(typeof text === 'string' ? text : String(value), limit)
 }
 
 /**
@@ -529,7 +532,7 @@ function queueSummary() {
  * @param value - 工具返回值。
  * @returns 给模型看的一句话。
  */
-function describeGet(value) {
+function describeGet(args, value) {
   if (value.kind === 'queue') {
     const summary = value.queue ?? {}
     const oldest = summary.oldest
@@ -551,7 +554,15 @@ function describeGet(value) {
     return `${value.slot} 是空的${value.expired === true ? '（那条记录已经过期）' : ''}。`
   }
   const expiry = when(value.exp) === '' ? '不过期' : `${when(value.exp)} 过期`
-  return `${value.slot}：${summarize(value.value)}（${when(value.ts) || '时间不详'} 写，${expiry}）`
+  // 截断必须说出来：一个 `…` 很容易被读成「原值就到这儿」，而全文其实还躺在盘上。
+  // `detail: true` 时结构化值已经是全文，这句就不该再出现 —— 否则等于让人白跑一趟。
+  const expanded = args?.detail === true
+  const narrow = expanded ? CLIP_DETAIL : CLIP_SUMMARY
+  const raw = typeof value.value === 'string' ? value.value : JSON.stringify(value.value ?? '')
+  const tail = raw.length > narrow
+    ? (expanded ? `（摘要截到 ${narrow} 字，全文在 value 里）` : '（已截断，detail: true 看全文）')
+    : ''
+  return `${value.slot}：${summarize(value.value, narrow)}（${when(value.ts) || '时间不详'} 写，${expiry}）${tail}`
 }
 
 /**
@@ -700,7 +711,7 @@ const TOOL_REG_GET = tool({
       entries: opt({ type: 'array', items: entrySchema() }),
     }),
     // 契约要求两个参数，但 reg_get 的呈现只看返回值，所以第一个用不上。
-    render: (_args, value) => [{ type: 'text', text: describeGet(value) }],
+    render: (args, value) => [{ type: 'text', text: describeGet(args, value) }],
   },
   execute(args) {
     const expand = args.detail === true
