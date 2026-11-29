@@ -539,9 +539,13 @@ function describeGet(args, value) {
     const tail = oldest === null || oldest === undefined
       ? '没有积压'
       : `最老一条 ${oldest.ageMinutes ?? 0} 分钟前`
+    // 读不出来的条目也要说：它们本该是某条待办，静默少一条比多报一条难发现得多。
+    const broken = Number.isInteger(summary.broken) && summary.broken > 0
+      ? `；另有 ${summary.broken} 条读不出来`
+      : ''
     return `队列：pending ${summary.pending ?? 0} 条、taken ${summary.taken ?? 0} 条、`
       + `bad ${summary.bad ?? 0} 条、stale ${summary.stale ?? 0} 条；${tail}。`
-      + `明细 ${value.entries?.length ?? 0} 条（pending 在前）。`
+      + `明细 ${value.entries?.length ?? 0} 条（pending 在前）${broken}。`
   }
   if (value.kind === 'slots') {
     const slots = value.slots ?? []

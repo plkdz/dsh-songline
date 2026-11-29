@@ -18,6 +18,8 @@ import {
   takeQueueEntry,
 } from '../store.mjs'
 
+import { tools } from '../tools.mjs'
+
 const dataDir = mkdtempSync(join(tmpdir(), 'songline-queue-'))
 configureStore({ dataDir })
 
@@ -81,6 +83,15 @@ for (const id of ['../escape', 'a/b', 'a\\b', '.', '..', '']) {
   try { takeQueueEntry(id) } catch { rejected += 1 }
 }
 check('含路径字符或空串的 id 一律拒绝', rejected === 6)
+
+// ---------------------------------------------------------------- reg_get 的队列视图
+// 此时：pending 两条（其中一条是坏的）、taken 空、done 一条。
+const get = tools.find(t => t.name === 'reg_get')
+const view = await get.execute({ slot: '队列' }, { agent: { session: { id: 'queue-view' } } })
+const text = get.output.render({ slot: '队列' }, view)[0].text
+check('reg_get 队列视图报出 pending 条数', text.includes('pending 2 条'))
+check('reg_get 队列视图报出坏条目（不能静默少一条）', text.includes('另有 1 条读不出来'))
+check('reg_get 队列视图的明细只含 pending + taken', text.includes('明细 2 条'))
 
 rmSync(dataDir, { recursive: true, force: true })
 
