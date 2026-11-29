@@ -1,8 +1,11 @@
 {
   "name": "dsh-songline",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node tests/shapes.mjs && node tests/hanoi.mjs 5 && node tests/hanoi.mjs 4"
+  },
   "description": "DeepSeek Harness plugin: a cross-session songline — brief every session with what the last one left behind (focus, scene, queue, small stack) and give the model nine tools to write it back.",
   "keywords": [
     "dsh",
@@ -36,6 +39,7 @@
     "brief.mjs",
     "tools.mjs",
     "cordis.patch.yml",
+    "tests",
     "README.md",
     "LICENSE"
   ],
